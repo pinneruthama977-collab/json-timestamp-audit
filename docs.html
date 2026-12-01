@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JSON timestamp audit — operational guide</title>
+<style>body{margin:0;color:#22313b;background:#fafbfc;font:17px/1.7 system-ui,sans-serif}main{max-width:850px;margin:auto;padding:48px 24px 80px}h1,h2{line-height:1.2;color:#103f4d}h1{font-size:2.3rem}h2{margin-top:2.3rem}a{color:#075e86}nav{display:flex;flex-wrap:wrap;gap:12px 24px;border-block:1px solid #ccd9df;padding:18px 0}pre{overflow:auto;padding:18px;background:#eaf1f4;font-size:14px;line-height:1.6}code{font-size:.91em}table{border-collapse:collapse;width:100%}td,th{padding:12px;text-align:left;border-bottom:1px solid #ccd9df;vertical-align:top}th{background:#eaf1f4}.intro{font-size:1.15em}.note{border-left:4px solid #147d83;padding:12px 20px;background:#eef7f7}footer{margin-top:48px;border-top:1px solid #ccd9df;padding-top:20px;font-size:.88em}*{box-sizing:border-box}@media(max-width:600px){main{padding:28px 18px 56px}h1{font-size:1.8rem}td,th{padding:9px;font-size:.9em}}</style></head>
+<body><main>
+<p>JSON TIMESTAMP AUDIT / OPERATIONAL GUIDE</p>
+<h1>Review snapshot age without hiding bad records</h1>
+<p class="intro">A practical workflow for using the open-source JSON timestamp audit CLI with small local exports. This guide explains how to choose a reference time, interpret the report and route uncertain records for review.</p>
+<nav aria-label="On this page"><a href="#start">Start</a><a href="#workflow">Workflow</a><a href="#decisions">Decisions</a><a href="#troubleshooting">Troubleshooting</a><a href="#maintain">Maintain</a></nav>
+<p class="note">The examples use invented records. Timestamp age is one property of a dataset; it does not prove that the values are correct, authentic or suitable for a transaction.</p>
+<h2 id="start">Start with a reproducible example</h2>
+<p>Download the project from its <a href="https://github.com/pinneruthama977-collab/json-timestamp-audit">source repository</a> and open a terminal in the extracted directory. Use Node.js 20 or later. The CLI has no third-party packages to install.</p>
+<pre><code>node cli.mjs sample.json 2026-11-30T12:00:00Z 3600
+node --test audit.test.mjs</code></pre>
+<p>The sample command returns five results: fresh, stale, future, missing and invalid. Its exit status is intentionally 1. That means the audit produced a report with records requiring attention; it is not the same as a broken command.</p>
+<p>The second command runs the local test suite. The initial source was checked with 11 passing tests, including the exact freshness boundary, malformed calendar dates and all three CLI exit statuses. These are deterministic local checks, not production benchmarks.</p>
+<h2 id="workflow">A five-step review workflow</h2>
+<ol><li><strong>Identify the timestamp.</strong> Confirm what <code>capturedAt</code> means in your export. A time when a file was copied may differ from a time when a value was observed. This tool cannot discover that meaning for you.</li>
+<li><strong>Choose the reference time.</strong> Pass an explicit UTC time. For an incident review, use the time relevant to that incident rather than silently substituting the current clock. Save that argument with the report.</li>
+<li><strong>Choose the age limit.</strong> The limit is an integer number of seconds. Decide it from the dataset's update expectations. The example's 3600-second limit is a teaching choice, not a recommendation for every service.</li>
+<li><strong>Run against a preserved input.</strong> Keep the original export unchanged. Redirect stdout to a new report file if needed. The CLI reports zero-based indexes, allowing you to find the corresponding source rows.</li>
+<li><strong>Review statuses separately.</strong> A missing timestamp, a future timestamp and an old timestamp need different follow-up. Preserve those distinctions when presenting the report to another person.</li></ol>
+<pre><code>node cli.mjs "snapshot.json" 2026-11-30T12:00:00Z 3600 &gt; audit-report.json</code></pre>
+<p>Shells and job runners handle exit statuses differently. If your runner stops on any nonzero status, configure it to retain the report for status 1 while treating status 2 as an execution failure. Do not blindly ignore all errors.</p>
+<h2 id="decisions">Turn results into a next action</h2>
+<table><thead><tr><th scope="col">Result</th><th scope="col">Useful next check</th></tr></thead><tbody>
+<tr><td>fresh</td><td>Confirm that record counts and other required fields are present. Freshness alone does not validate values.</td></tr>
+<tr><td>stale</td><td>Check the expected update interval and whether a newer export exists. Do not rewrite the timestamp just to clear the warning.</td></tr>
+<tr><td>future</td><td>Check the reference time, the producer's clock and how timezone conversion was performed.</td></tr>
+<tr><td>missing</td><td>Find why the producer omitted the timestamp. Do not replace it with the time of this audit.</td></tr>
+<tr><td>invalid</td><td>Check the format and the actual calendar date. Normalize upstream using a parser suitable for that source.</td></tr>
+<tr><td>invalid-row</td><td>Check the export schema: each array element must be an object, not null, a primitive or another array.</td></tr></tbody></table>
+<h2 id="troubleshooting">Common surprises</h2>
+<h3>A valid-looking date is rejected</h3><p>The parser deliberately accepts only UTC forms such as <code>2026-11-30T12:00:00Z</code> and <code>2026-11-30T12:00:00.123Z</code>. It rejects offsets, timezone-free strings, leap seconds and fractional seconds with other precision. That narrow contract is intentional; this utility is not a general ISO 8601 parser.</p>
+<h3>The exact limit still counts as fresh</h3><p>The window includes both zero age and the chosen limit. With a limit of 3600 seconds, exactly one hour old is fresh. One millisecond older is stale. A timestamp even one millisecond in the future is reported as future; no clock-skew tolerance is applied.</p>
+<h3>An empty file and an empty array behave differently</h3><p>An empty file is not valid JSON, so no audit can run. An empty JSON array is valid input and produces an empty report with exit status 0. If your workflow requires observations, check the report length separately before treating that run as complete.</p>
+<h3>The command returns status 2</h3><p>Inspect stderr. Check the input path, JSON syntax, reference timestamp and limit. Quote paths containing spaces. A negative, fractional or unsafe integer limit is not accepted. Fix the cause before interpreting any previous report as a new result.</p>
+<h2 id="maintain">Keep the review useful</h2>
+<p>Store the input version, reference time, age limit and report together. If a colleague changes the limit, rerun the audit and preserve the earlier result rather than editing its statuses by hand. Record why the limit changed.</p>
+<p>The CLI loads the complete JSON file into memory. It is intended for small exports. It does not stream large datasets, check duplicate observations, authenticate timestamps, interpret business hours or repair input. Keep those requirements in separate, explicit checks.</p>
+<p>For a reproducible bug report, include a minimal synthetic input, the exact command, the expected status and the actual output. Remove credentials, private identifiers and unrelated customer fields before sharing it.</p>
+<footer>Documentation for an MIT-licensed open-source project. <a href="https://github.com/pinneruthama977-collab/json-timestamp-audit">Source, tests and license</a>. No commercial offers or live market data are provided.</footer>
+</main></body></html>
