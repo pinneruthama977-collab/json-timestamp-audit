@@ -5,7 +5,7 @@
 <p>JSON TIMESTAMP AUDIT / OPERATIONAL GUIDE</p>
 <h1>Review snapshot age without hiding bad records</h1>
 <p class="intro">A practical workflow for using the open-source JSON timestamp audit CLI with small local exports. This guide explains how to choose a reference time, interpret the report and route uncertain records for review.</p>
-<nav aria-label="On this page"><a href="#start">Start</a><a href="#workflow">Workflow</a><a href="#decisions">Decisions</a><a href="#troubleshooting">Troubleshooting</a><a href="#maintain">Maintain</a></nav>
+<nav aria-label="On this page"><a href="#start">Start</a><a href="#workflow">Workflow</a><a href="#decisions">Decisions</a><a href="#troubleshooting">Troubleshooting</a><a href="#handoff">Handoff</a><a href="#maintain">Maintain</a></nav>
 <p class="note">The examples use invented records. Timestamp age is one property of a dataset; it does not prove that the values are correct, authentic or suitable for a transaction.</p>
 <h2 id="start">Start with a reproducible example</h2>
 <p>Download the project from its <a href="https://github.com/pinneruthama977-collab/json-timestamp-audit">source repository</a> and open a terminal in the extracted directory. Use Node.js 20 or later. The CLI has no third-party packages to install.</p>
@@ -34,6 +34,27 @@ node --test audit.test.mjs</code></pre>
 <h3>The exact limit still counts as fresh</h3><p>The window includes both zero age and the chosen limit. With a limit of 3600 seconds, exactly one hour old is fresh. One millisecond older is stale. A timestamp even one millisecond in the future is reported as future; no clock-skew tolerance is applied.</p>
 <h3>An empty file and an empty array behave differently</h3><p>An empty file is not valid JSON, so no audit can run. An empty JSON array is valid input and produces an empty report with exit status 0. If your workflow requires observations, check the report length separately before treating that run as complete.</p>
 <h3>The command returns status 2</h3><p>Inspect stderr. Check the input path, JSON syntax, reference timestamp and limit. Quote paths containing spaces. A negative, fractional or unsafe integer limit is not accepted. Fix the cause before interpreting any previous report as a new result.</p>
+<h2 id="handoff">Hand off a counted report without losing the investigation</h2>
+<p>The optional <code>summarize-report.mjs</code> helper counts the six audit statuses in a saved report. Use the counts to describe the scope of a review, then keep the original report available for investigating individual rows. A summary is a second view of the audit, not a new measurement of the source data.</p>
+<h3>Keep the result of each command</h3>
+<pre><code>node cli.mjs sample.json 2026-11-30T12:00:00Z 3600 &gt; audit-report.json
+node summarize-report.mjs audit-report.json</code></pre>
+<p>Run these as separate commands. The repository sample intentionally makes the first command exit with status 1 while writing a valid five-row report. Joining the commands with <code>&amp;&amp;</code> would prevent the summary from running after that expected result. The summary also exits with status 1 for this sample: one row is fresh and four are not fresh. The other status counts are one each for stale, future, missing and invalid, with zero invalid-row results.</p>
+<p>Retain each command's exit status and stderr in your job runner. A status 2 from the audit means a report was not produced successfully. Redirection can still leave an empty output file, so the file's existence is insufficient evidence that the audit worked. Do not replace a failed run with an earlier report under the same filename.</p>
+<h3>Reconcile coverage before interpreting zero findings</h3>
+<p>Write down how many observations the export is expected to contain and where that expectation came from. Compare the summary's <code>total</code> with that independent expectation. If a review expects 20 observations and the report contains 19, investigate the missing observation even if all 19 are fresh. This is an invented coverage example, not a measurement of a live export.</p>
+<p>An empty array is a valid report for the helper. It returns six zero counts and exit status 0. That result says there were no rows to count; it does not establish that an export job found no problems. A report-validation error, an empty report and a populated report with no findings are different outcomes.</p>
+<table><thead><tr><th scope="col">Observed outcome</th><th scope="col">Before handing it off</th></tr></thead><tbody>
+<tr><td>Audit or summary exits with status 2</td><td>Resolve the execution or validation error. Label the current result unavailable rather than reusing stale counts.</td></tr>
+<tr><td>Valid report, but coverage differs from the documented expectation</td><td>Record the count difference and check the export scope. Do not infer which observations are absent from counts alone.</td></tr>
+<tr><td>Coverage agrees, with non-fresh rows</td><td>Route each status to the next checks in the decision table above. Use report indexes to find source rows.</td></tr>
+</tbody></table>
+<h3>Package enough context to reproduce the counts</h3>
+<p>A useful handoff identifies the source file version, audit reference time, age limit, audit exit status, summary exit status, expected observation count and observed total. Include the counts and a protected location for the original report. A colleague should be able to rerun the same inputs before changing the age policy.</p>
+<p>The helper rejects repeated report indexes so accidental duplicate rows cannot silently inflate the counts. It permits non-contiguous indexes, so a filtered report can still be valid. Label filtering explicitly and reconcile the filtered scope separately; report validation cannot detect an observation that was removed before the helper received the file.</p>
+<p>Counts omit per-row values, but may still disclose operational information when combined with other data. Review the handoff before sharing it. The helper checks the report's shape and age/status consistency; it does not independently verify timestamps, the freshness threshold, source authenticity or business suitability.</p>
+<p>See the <a href="https://github.com/pinneruthama977-collab/json-timestamp-audit/blob/main/report-summary.md">summary helper reference and tests</a> for the input contract and executable examples. This handoff workflow adds documentation for the MIT-licensed project and makes no production reliability claim.</p>
+
 <h2 id="maintain">Keep the review useful</h2>
 <p>Store the input version, reference time, age limit and report together. If a colleague changes the limit, rerun the audit and preserve the earlier result rather than editing its statuses by hand. Record why the limit changed.</p>
 <p>The CLI loads the complete JSON file into memory. It is intended for small exports. It does not stream large datasets, check duplicate observations, authenticate timestamps, interpret business hours or repair input. Keep those requirements in separate, explicit checks.</p>
